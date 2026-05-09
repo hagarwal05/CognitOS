@@ -1,0 +1,109 @@
+import React from 'react';
+import { Users, Shield, AlertTriangle, CheckCircle, Link as LinkIcon } from 'lucide-react';
+
+/**
+ * Identity Cluster Card — shows a group of usernames that likely
+ * belong to the same person, with confidence gauge and evidence.
+ */
+
+const ClusterCard = ({ cluster, index, profilesByUsername, onSelect }) => {
+  const confidence = cluster.confidence || 0;
+  const members = cluster.members || [];
+  const evidence = cluster.evidence || [];
+  const label = cluster.label || `Identity Cluster ${index + 1}`;
+  const reasoning = cluster.reasoning || '';
+
+  const getConfidenceLevel = (score) => {
+    if (score >= 0.7) return { class: 'high', label: 'High Confidence', icon: <CheckCircle size={16} /> };
+    if (score >= 0.4) return { class: 'med', label: 'Medium Confidence', icon: <AlertTriangle size={16} /> };
+    return { class: 'low', label: 'Low Confidence', icon: <Shield size={16} /> };
+  };
+
+  const level = getConfidenceLevel(confidence);
+
+  // Count total profiles across all members
+  const totalProfiles = members.reduce((sum, m) => {
+    return sum + ((profilesByUsername && profilesByUsername[m]) || []).length;
+  }, 0);
+
+  // Find shared platforms across members
+  const getSharedPlatforms = () => {
+    if (members.length < 2 || !profilesByUsername) return [];
+    const platformSets = members.map(m => 
+      new Set((profilesByUsername[m] || []).map(p => p.platform.toLowerCase()))
+    );
+    const shared = [...platformSets[0]].filter(p => 
+      platformSets.every(set => set.has(p))
+    );
+    return shared.slice(0, 8);
+  };
+
+  const sharedPlatforms = getSharedPlatforms();
+
+  return (
+    <div 
+      className={`cluster-card glass-panel cluster-${level.class}`}
+      onClick={() => onSelect && onSelect(cluster)}
+    >
+      <div className="cluster-header">
+        <div className="cluster-title-row">
+          <Users size={20} />
+          <h3 className="cluster-label">{label}</h3>
+        </div>
+        <div className={`confidence-gauge confidence-${level.class}`}>
+          <div className="gauge-fill" style={{ width: `${confidence * 100}%` }}></div>
+          <span className="gauge-text">
+            {level.icon} {(confidence * 100).toFixed(0)}%
+          </span>
+        </div>
+      </div>
+
+      {reasoning && (
+        <p className="cluster-reasoning">{reasoning}</p>
+      )}
+
+      <div className="cluster-members">
+        {members.map((username, i) => {
+          const profileCount = (profilesByUsername && profilesByUsername[username] || []).length;
+          return (
+            <div key={username} className="member-pill">
+              <span className="member-dot" style={{ background: ['#818cf8', '#34d399', '#f472b6', '#fbbf24', '#38bdf8'][i % 5] }}></span>
+              <span className="member-name">{username}</span>
+              <span className="member-count">{profileCount}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {sharedPlatforms.length > 0 && (
+        <div className="shared-platforms">
+          <span className="shared-label"><LinkIcon size={14} /> Shared Platforms:</span>
+          <div className="platform-tags">
+            {sharedPlatforms.map(p => (
+              <span key={p} className="platform-tag">{p}</span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {evidence.length > 0 && (
+        <div className="cluster-evidence">
+          <h4>Evidence</h4>
+          <ul>
+            {evidence.slice(0, 5).map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="cluster-stats">
+        <span>{members.length} {members.length === 1 ? 'identity' : 'identities'}</span>
+        <span>•</span>
+        <span>{totalProfiles} total profiles</span>
+      </div>
+    </div>
+  );
+};
+
+export default ClusterCard;

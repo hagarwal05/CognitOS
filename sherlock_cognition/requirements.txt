@@ -1,0 +1,15 @@
+streamlit
+maigret
+requests
+sentence-transformers
+rapidfuzz
+pandas
+python-dotenv
+openai
+numpy
+scikit-learn
+beautifulsoup4
+Pillow
+matplotlib
+seaborn
+plotly
