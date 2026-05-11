@@ -1,373 +1,480 @@
 """
-CognitOS Identity Nexus — Cross-Identity Correlation Engine
+CognitOS Identity Nexus — Profile-Level Cross-Identity Correlation Engine
 
-This is the novel algorithmic core that differentiates CognitOS from existing
-OSINT tools. It takes profiles discovered for MULTIPLE usernames and computes
-correlation scores to identify which usernames likely belong to the same person.
+APPROACH:
+  This engine does NOT compare usernames to each other. Instead, it compares
+  individual PROFILES across different usernames based on extracted metadata.
 
-Signals used:
-  1. Username Similarity — edit distance, shared tokens, common patterns
-  2. Platform Overlap — same platforms across different usernames
-  3. Behavioral Fingerprint — platform category vectors (dev, gaming, social, etc.)
-  4. Metadata Cross-Reference — bio text, timestamps, tags from Maigret
+  "Is agarwal05's GitHub profile the same person as hagarwal05's YouTube profile?"
+  → Compare fullnames, avatars, bios, locations, creation dates, cross-links.
+
+  Platform overlap (both usernames on the SAME platform) is treated as a
+  NEGATIVE signal — the same person rarely has two accounts on one platform.
+
+Signals (profile-level):
+  1. Fullname Match — exact or fuzzy name comparison across profiles
+  2. Avatar/Image Match — same profile picture URL or gravatar hash
+  3. Bio/Description Similarity — shared keywords in bio text
+  4. Location Match — same or similar geographic location
+  5. Creation Date Proximity — accounts created around the same time
+  6. Cross-Linked Usernames — Maigret-extracted linked accounts
+  7. Email Hash Match — same gravatar email MD5 hash
+  8. Platform Overlap Penalty — same platform = likely different people
 """
 
 import re
 import math
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Set
 from itertools import combinations
-
-
-# ─── Platform Category Taxonomy ──────────────────────────────────────────────
-# Classifies platforms into behavioral categories for fingerprint comparison
-
-PLATFORM_CATEGORIES = {
-    # Developer / Tech
-    "github": "developer", "gitlab": "developer", "gitea": "developer",
-    "gitee": "developer", "docker hub": "developer", "docker": "developer",
-    "stackoverflow": "developer", "stack overflow": "developer",
-    "hackerrank": "developer", "hackerearth": "developer",
-    "codechef": "developer", "codeforces": "developer", "codewars": "developer",
-    "codecademy": "developer", "replit": "developer", "replit.com": "developer",
-    "dev.to": "developer", "dev": "developer", "hackmd": "developer",
-    "rubygems": "developer", "npm": "developer", "pypi": "developer",
-    "laracasts": "developer", "cplusplus": "developer",
-    "geeksforgeeks": "developer", "huggingface": "developer",
-    "hugging face": "developer", "kaggle": "developer",
-
-    # Gaming
-    "steam": "gaming", "steamcommunity": "gaming",
-    "xbox gamertag": "gaming", "xbox": "gaming",
-    "playstation": "gaming", "psn": "gaming",
-    "chess": "gaming", "chess.com": "gaming", "lichess": "gaming",
-    "pokemonshowdown": "gaming", "pokemon showdown": "gaming",
-    "runescape": "gaming", "minecraft": "gaming", "mojang": "gaming",
-    "kongregate": "gaming", "itch.io": "gaming", "itch": "gaming",
-    "osu": "gaming", "osu!": "gaming", "tetr.io": "gaming", "tetrio": "gaming",
-    "boardgamegeek": "gaming", "nintendolife": "gaming", "nitrotype": "gaming",
-    "monkeytype": "gaming", "typeracer": "gaming", "trovo": "gaming",
-    "kick": "gaming", "wowhead": "gaming",
-
-    # Social Media
-    "twitter": "social", "x": "social",
-    "facebook": "social", "instagram": "social",
-    "tiktok": "social", "snapchat": "social",
-    "bluesky": "social", "bsky": "social",
-    "mastodon": "social", "fosstodon": "social",
-    "threads": "social", "clubhouse": "social",
-    "vk": "social", "telegram": "social", "t.me": "social",
-    "discord": "social", "reddit": "social",
-    "tumblr": "social", "plurk": "social",
-
-    # Creative / Art
-    "behance": "creative", "dribbble": "creative",
-    "deviantart": "creative", "artstation": "creative",
-    "cgtrader": "creative", "sketchfab": "creative",
-    "myminifactory": "creative", "redbubble": "creative",
-    "soundcloud": "creative", "audiojungle": "creative",
-    "reverbnation": "creative", "freesound": "creative",
-    "furaffinity": "creative", "colourlovers": "creative",
-    "wattpad": "creative", "archiveofourown": "creative",
-
-    # Video / Streaming
-    "youtube": "video", "twitch": "video",
-    "dailymotion": "video", "rumble": "video",
-    "vimeo": "video", "clapperapp": "video",
-
-    # Professional / Business
-    "linkedin": "professional", "freelancer": "professional",
-    "topmate": "professional", "kwork": "professional",
-    "about.me": "professional", "slides": "professional",
-    "speakerdeck": "professional", "academia.edu": "professional",
-    "academia": "professional", "researchgate": "professional",
-
-    # Financial
-    "cashapp": "financial", "cash app": "financial",
-    "venmo": "financial", "paypal": "financial",
-    "buymeacoffee": "financial", "buymeacoff.ee": "financial",
-    "ko-fi": "financial", "patreon": "financial",
-
-    # Content / Blogging
-    "medium": "blogging", "substack": "blogging",
-    "wordpress": "blogging", "hubpages": "blogging",
-    "blogger": "blogging", "hackernews": "blogging",
-    "hacker news": "blogging", "disqus": "blogging",
-    "issuu": "blogging",
-
-    # Link Aggregator
-    "linktree": "aggregator", "linktr.ee": "aggregator",
-    "allmylinks": "aggregator", "carrd": "aggregator",
-
-    # Misc / Lifestyle
-    "pinterest": "lifestyle", "goodreads": "lifestyle",
-    "duolingo": "lifestyle", "memrise": "lifestyle",
-    "strava": "lifestyle", "untappd": "lifestyle",
-    "geocaching": "lifestyle", "flightradar24": "lifestyle",
-    "couchsurfing": "lifestyle", "polarsteps": "lifestyle",
-    "houzz": "lifestyle", "trakt": "lifestyle",
-}
-
-ALL_CATEGORIES = sorted(set(PLATFORM_CATEGORIES.values()))
 
 
 # ─── Utility Functions ───────────────────────────────────────────────────────
 
-def levenshtein_distance(s1: str, s2: str) -> int:
-    """Compute the Levenshtein (edit) distance between two strings."""
-    if len(s1) < len(s2):
-        return levenshtein_distance(s2, s1)
-    if len(s2) == 0:
-        return len(s1)
-
-    prev_row = range(len(s2) + 1)
-    for i, c1 in enumerate(s1):
-        curr_row = [i + 1]
-        for j, c2 in enumerate(s2):
-            insertions = prev_row[j + 1] + 1
-            deletions = curr_row[j] + 1
-            substitutions = prev_row[j] + (c1 != c2)
-            curr_row.append(min(insertions, deletions, substitutions))
-        prev_row = curr_row
-
-    return prev_row[-1]
+def normalize(s: str) -> str:
+    """Lowercase and strip a string."""
+    return s.strip().lower() if s else ""
 
 
-def normalize_platform_name(name: str) -> str:
-    """Normalize platform name for consistent matching."""
-    return re.sub(r'[^a-z0-9.]', '', name.lower().strip())
+def tokenize_name(name: str) -> Set[str]:
+    """Split a name/bio into meaningful tokens."""
+    if not name:
+        return set()
+    tokens = re.findall(r'[a-z]{2,}', name.lower())
+    return set(tokens)
 
 
-def tokenize_username(username: str) -> List[str]:
-    """Split a username into meaningful tokens."""
-    # Split on common delimiters: _, -, ., digits<->letters boundaries
-    tokens = re.split(r'[_\-.\s]+', username.lower())
-    # Also split camelCase and digit boundaries
-    expanded = []
-    for token in tokens:
-        parts = re.findall(r'[a-z]+|[0-9]+', token)
-        expanded.extend(parts)
-    return [t for t in expanded if len(t) > 1]  # filter single chars
-
-
-def longest_common_substring(s1: str, s2: str) -> str:
-    """Find the longest common substring between two strings."""
-    m, n = len(s1), len(s2)
-    result = ""
-    dp = [[0] * (n + 1) for _ in range(m + 1)]
-    for i in range(1, m + 1):
-        for j in range(1, n + 1):
-            if s1[i - 1] == s2[j - 1]:
-                dp[i][j] = dp[i - 1][j - 1] + 1
-                if dp[i][j] > len(result):
-                    result = s1[i - dp[i][j]:i]
-            else:
-                dp[i][j] = 0
-    return result
-
-
-def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
-    """Compute cosine similarity between two sparse vectors."""
-    all_keys = set(vec_a.keys()) | set(vec_b.keys())
-    dot = sum(vec_a.get(k, 0) * vec_b.get(k, 0) for k in all_keys)
-    mag_a = math.sqrt(sum(v ** 2 for v in vec_a.values()))
-    mag_b = math.sqrt(sum(v ** 2 for v in vec_b.values()))
-    if mag_a == 0 or mag_b == 0:
+def levenshtein_similarity(s1: str, s2: str) -> float:
+    """Normalized Levenshtein similarity (1.0 = identical)."""
+    s1, s2 = s1.lower(), s2.lower()
+    if s1 == s2:
+        return 1.0
+    max_len = max(len(s1), len(s2))
+    if max_len == 0:
         return 0.0
-    return dot / (mag_a * mag_b)
+
+    # Compute edit distance
+    if len(s1) < len(s2):
+        s1, s2 = s2, s1
+    prev = list(range(len(s2) + 1))
+    for i, c1 in enumerate(s1):
+        curr = [i + 1]
+        for j, c2 in enumerate(s2):
+            curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + (c1 != c2)))
+        prev = curr
+    return 1.0 - (prev[-1] / max_len)
 
 
-def classify_platform(platform_name: str) -> str:
-    """Classify a platform name into a behavioral category."""
-    normalized = normalize_platform_name(platform_name)
-    # Try exact match first
-    if normalized in PLATFORM_CATEGORIES:
-        return PLATFORM_CATEGORIES[normalized]
-    # Try substring match
-    for key, category in PLATFORM_CATEGORIES.items():
-        if key in normalized or normalized in key:
-            return category
-    return "other"
+def extract_year(date_str: str) -> int | None:
+    """Extract year from a date string."""
+    if not date_str:
+        return None
+    m = re.search(r'(20\d{2})', date_str)
+    return int(m.group(1)) if m else None
 
 
-# ─── Correlation Signal Functions ────────────────────────────────────────────
+def extract_gravatar_hash(image_url: str) -> str | None:
+    """Extract gravatar email MD5 hash from an image URL."""
+    if not image_url:
+        return None
+    m = re.search(r'gravatar\.com/avatar/([a-f0-9]+)', image_url.lower())
+    return m.group(1) if m else None
 
-def compute_username_similarity(u1: str, u2: str) -> Dict[str, Any]:
+
+# ─── Profile Metadata Extraction ─────────────────────────────────────────────
+
+def get_meta(profile: Dict, key: str) -> str:
+    """Safely get a metadata field from a profile."""
+    meta = profile.get("metadata", {})
+    if not isinstance(meta, dict):
+        return ""
+    val = meta.get(key, "")
+    return str(val).strip() if val else ""
+
+
+def get_meta_list(profile: Dict, key: str) -> List[str]:
+    """Safely get a list metadata field."""
+    meta = profile.get("metadata", {})
+    if not isinstance(meta, dict):
+        return []
+    val = meta.get(key, [])
+    if isinstance(val, list):
+        return [str(v).lower() for v in val if v]
+    return []
+
+
+def get_meta_dict(profile: Dict, key: str) -> Dict:
+    """Safely get a dict metadata field."""
+    meta = profile.get("metadata", {})
+    if not isinstance(meta, dict):
+        return {}
+    val = meta.get(key, {})
+    return val if isinstance(val, dict) else {}
+
+
+def get_extra(profile: Dict, key: str) -> str:
+    """Get a field from metadata.extra."""
+    extra = get_meta_dict(profile, "extra")
+    val = extra.get(key, "")
+    return str(val).strip() if val else ""
+
+
+# ─── Profile-to-Profile Comparison ───────────────────────────────────────────
+
+def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     """
-    Signal 1: Username Similarity Analysis
-    Measures how similar two usernames are lexically.
+    Compare two individual profiles (from different usernames) and return
+    a match score with evidence. This is the core comparison unit.
+
+    Returns a dict with score (0-1), signals breakdown, and evidence list.
     """
-    u1_lower = u1.lower()
-    u2_lower = u2.lower()
-
-    # Edit distance normalized to [0, 1]
-    max_len = max(len(u1_lower), len(u2_lower))
-    edit_dist = levenshtein_distance(u1_lower, u2_lower)
-    edit_similarity = 1.0 - (edit_dist / max_len) if max_len > 0 else 0.0
-
-    # Shared tokens
-    tokens_1 = set(tokenize_username(u1))
-    tokens_2 = set(tokenize_username(u2))
-    shared_tokens = tokens_1 & tokens_2
-    all_tokens = tokens_1 | tokens_2
-    token_overlap = len(shared_tokens) / len(all_tokens) if all_tokens else 0.0
-
-    # Longest common substring
-    lcs = longest_common_substring(u1_lower, u2_lower)
-    lcs_ratio = len(lcs) / max_len if max_len > 0 else 0.0
-
-    # Composite score (weighted)
-    score = (
-        0.3 * edit_similarity +
-        0.4 * token_overlap +
-        0.3 * lcs_ratio
-    )
-
+    signals = {}
     evidence = []
-    if shared_tokens:
-        evidence.append(f"Shared name tokens: {', '.join(sorted(shared_tokens))}")
-    if len(lcs) >= 3:
-        evidence.append(f"Longest common substring: '{lcs}' ({len(lcs)} chars)")
-    if edit_similarity > 0.5:
-        evidence.append(f"High lexical similarity ({edit_similarity:.0%})")
+    boosts = []       # Strong positive signals
+    penalties = []     # Negative signals
+
+    platform_a = normalize(profile_a.get("platform", ""))
+    platform_b = normalize(profile_b.get("platform", ""))
+    username_a = profile_a.get("username", "")
+    username_b = profile_b.get("username", "")
+
+    # ── Same platform flag (penalty applied conditionally at the end) ──
+    same_platform = (platform_a == platform_b)
+
+    # ── Signal 1: Fullname Match ──
+    name_a = normalize(get_meta(profile_a, "fullname"))
+    name_b = normalize(get_meta(profile_b, "fullname"))
+    if name_a and name_b:
+        if name_a == name_b:
+            signals["fullname"] = 1.0
+            boosts.append(0.9)
+            evidence.append(f"Exact fullname match: '{name_a}' on {profile_a['platform']} ↔ {profile_b['platform']}")
+        else:
+            # Token overlap (handles "John Doe" vs "J. Doe" vs "johndoe")
+            tokens_a = tokenize_name(name_a)
+            tokens_b = tokenize_name(name_b)
+            if tokens_a and tokens_b:
+                shared = tokens_a & tokens_b
+                total = tokens_a | tokens_b
+                token_sim = len(shared) / len(total) if total else 0
+                # Also check edit distance for short names
+                edit_sim = levenshtein_similarity(name_a, name_b)
+                name_score = max(token_sim, edit_sim)
+                if name_score > 0.3:
+                    signals["fullname"] = round(name_score, 3)
+                    if name_score >= 0.6:
+                        boosts.append(name_score * 0.7)
+                        evidence.append(f"Similar fullname: '{name_a}' ↔ '{name_b}' ({name_score:.0%} match)")
+
+    # ── Signal 2: Avatar/Image Match ──
+    image_a = normalize(get_meta(profile_a, "image"))
+    image_b = normalize(get_meta(profile_b, "image"))
+    if image_a and image_b:
+        # Direct URL match (excluding default/placeholder avatars)
+        default_indicators = ["default", "placeholder", "noimage", "blank", "silhouette",
+                              "mystery-man", "mm", "identicon", "retro", "monsterid"]
+        a_is_default = any(d in image_a for d in default_indicators)
+        b_is_default = any(d in image_b for d in default_indicators)
+
+        if not a_is_default and not b_is_default:
+            if image_a == image_b:
+                signals["avatar"] = 1.0
+                boosts.append(0.95)
+                evidence.append(f"Same profile avatar on {profile_a['platform']} and {profile_b['platform']}")
+            else:
+                # Check gravatar hash match
+                hash_a = extract_gravatar_hash(image_a)
+                hash_b = extract_gravatar_hash(image_b)
+                if hash_a and hash_b and hash_a == hash_b:
+                    signals["gravatar_hash"] = 1.0
+                    boosts.append(1.0)
+                    evidence.append(f"Same Gravatar email hash ({hash_a[:8]}...) — STRONG identity link")
+
+    # ── Signal 3: Bio/Description Similarity ──
+    bio_a = normalize(get_meta(profile_a, "bio"))
+    bio_b = normalize(get_meta(profile_b, "bio"))
+    if bio_a and bio_b and len(bio_a) > 5 and len(bio_b) > 5:
+        tokens_a = tokenize_name(bio_a)
+        tokens_b = tokenize_name(bio_b)
+        if tokens_a and tokens_b:
+            shared = tokens_a & tokens_b
+            # Remove very common words
+            stopwords = {"the", "and", "is", "in", "at", "to", "for", "of", "on", "with", "my", "am"}
+            shared -= stopwords
+            total = (tokens_a | tokens_b) - stopwords
+            if total and shared:
+                bio_score = len(shared) / len(total)
+                if bio_score > 0.2:
+                    signals["bio_similarity"] = round(bio_score, 3)
+                    evidence.append(f"Similar bio keywords: {', '.join(sorted(list(shared)[:5]))}")
+                    if bio_score > 0.5:
+                        boosts.append(bio_score * 0.6)
+
+    # ── Signal 4: Location Match ──
+    loc_a = normalize(get_meta(profile_a, "location"))
+    loc_b = normalize(get_meta(profile_b, "location"))
+    if loc_a and loc_b:
+        if loc_a == loc_b:
+            signals["location"] = 1.0
+            boosts.append(0.6)
+            evidence.append(f"Same location: '{loc_a}'")
+        else:
+            # Fuzzy location (shared significant words)
+            loc_tokens_a = set(re.findall(r'[a-z]{3,}', loc_a))
+            loc_tokens_b = set(re.findall(r'[a-z]{3,}', loc_b))
+            shared = loc_tokens_a & loc_tokens_b
+            if shared:
+                signals["location"] = 0.5
+                boosts.append(0.3)
+                evidence.append(f"Similar location: '{loc_a}' ↔ '{loc_b}'")
+
+    # ── Signal 5: Creation Date Proximity ──
+    date_a = get_meta(profile_a, "created_at")
+    date_b = get_meta(profile_b, "created_at")
+    year_a = extract_year(date_a)
+    year_b = extract_year(date_b)
+    if year_a and year_b:
+        year_diff = abs(year_a - year_b)
+        if year_diff <= 3:
+            date_score = 1.0 - (year_diff / 5.0)
+            signals["creation_date"] = round(date_score, 3)
+            if year_diff <= 1:
+                evidence.append(f"Accounts created same period (~{year_a} and ~{year_b})")
+
+    # ── Signal 6: Cross-Linked Usernames ──
+    other_names_a = set(k.lower() for k in get_meta_dict(profile_a, "other_usernames").keys())
+    other_names_b = set(k.lower() for k in get_meta_dict(profile_b, "other_usernames").keys())
+
+    if username_b.lower() in other_names_a:
+        signals["cross_linked"] = 1.0
+        boosts.append(0.95)
+        evidence.append(f"'{username_a}' on {profile_a['platform']} links to '{username_b}'")
+    elif username_a.lower() in other_names_b:
+        signals["cross_linked"] = 1.0
+        boosts.append(0.95)
+        evidence.append(f"'{username_b}' on {profile_b['platform']} links to '{username_a}'")
+
+    # Shared third-party linked usernames
+    if other_names_a and other_names_b:
+        shared_links = other_names_a & other_names_b
+        shared_links -= {username_a.lower(), username_b.lower()}
+        if shared_links:
+            signals["shared_linked_accounts"] = 0.8
+            boosts.append(0.7)
+            evidence.append(f"Both link to same accounts: {', '.join(sorted(shared_links))}")
+
+    # ── Signal 7: Email Hash Match ──
+    email_hash_a = get_extra(profile_a, "gravatar_email_md5_hash")
+    email_hash_b = get_extra(profile_b, "gravatar_email_md5_hash")
+    if email_hash_a and email_hash_b and email_hash_a.lower() == email_hash_b.lower():
+        signals["email_hash"] = 1.0
+        boosts.append(1.0)
+        evidence.append(f"Same email hash ({email_hash_a[:8]}...) on {profile_a['platform']} and {profile_b['platform']}")
+
+    # ── Signal 8: Shared Tags/Interests ──
+    tags_a = set(get_meta_list(profile_a, "tags"))
+    tags_b = set(get_meta_list(profile_b, "tags"))
+    if tags_a and tags_b:
+        shared_tags = tags_a & tags_b
+        if shared_tags:
+            signals["shared_tags"] = round(len(shared_tags) / len(tags_a | tags_b), 3)
+
+    # ── Compute composite score ──
+    if not boosts and not signals:
+        # No metadata to compare — inconclusive
+        return {
+            "score": 0.0,
+            "signals": signals,
+            "evidence": [],
+            "profile_a": f"{username_a}@{profile_a.get('platform', '?')}",
+            "profile_b": f"{username_b}@{profile_b.get('platform', '?')}",
+        }
+
+    # Score = average of boosts, minus penalties
+    if boosts:
+        raw_score = sum(boosts) / len(boosts)
+    else:
+        # Weak signals only (tags, dates) — low confidence
+        signal_values = [v for v in signals.values() if v > 0]
+        raw_score = (sum(signal_values) / len(signal_values)) * 0.3 if signal_values else 0.0
+
+    # ── Apply same-platform penalty CONDITIONALLY ──
+    # If strong identity signals exist (gravatar hash, cross-link, email, avatar),
+    # the same-platform penalty is reduced/eliminated — those signals are
+    # stronger evidence than "people don't have two accounts".
+    has_strong_identity = any(k in signals for k in [
+        "gravatar_hash", "cross_linked", "email_hash", "avatar",
+        "shared_linked_accounts",
+    ])
+    if same_platform:
+        if has_strong_identity:
+            # Strong identity signals override the platform penalty
+            penalty = 0.0
+            signals["same_platform_note"] = "overridden by strong identity signal"
+        elif signals.get("fullname", 0) >= 0.8:
+            # Exact fullname match reduces penalty
+            penalty = 0.15
+            signals["same_platform_penalty"] = -0.15
+        else:
+            penalty = 0.5
+            signals["same_platform_penalty"] = -0.5
+    else:
+        penalty = 0.0
+
+    final_score = max(0.0, min(1.0, raw_score - penalty))
 
     return {
-        "score": round(min(score, 1.0), 3),
-        "edit_similarity": round(edit_similarity, 3),
-        "token_overlap": round(token_overlap, 3),
-        "lcs": lcs,
-        "shared_tokens": list(shared_tokens),
+        "score": round(final_score, 3),
+        "signals": signals,
         "evidence": evidence,
+        "profile_a": f"{username_a}@{profile_a.get('platform', '?')}",
+        "profile_b": f"{username_b}@{profile_b.get('platform', '?')}",
     }
 
 
-def compute_platform_overlap(
-    profiles_1: List[Dict], profiles_2: List[Dict]
-) -> Dict[str, Any]:
+# ─── Cross-Username Profile Matching ─────────────────────────────────────────
+
+def find_profile_matches(
+    profiles_a: List[Dict], profiles_b: List[Dict]
+) -> List[Dict[str, Any]]:
     """
-    Signal 2: Platform Overlap
-    Checks if both usernames have profiles on the same platforms.
-    Having accounts on the same niche platforms is more significant.
+    Compare every profile from username A against every profile from username B.
+    Deduplicates by keeping only the best match per unique platform pair.
+    Returns the strongest DIVERSE matches sorted by score.
     """
-    platforms_1 = {normalize_platform_name(p["platform"]) for p in profiles_1}
-    platforms_2 = {normalize_platform_name(p["platform"]) for p in profiles_2}
+    all_matches = []
 
-    shared = platforms_1 & platforms_2
-    total = platforms_1 | platforms_2
+    for pa in profiles_a:
+        for pb in profiles_b:
+            result = compare_two_profiles(pa, pb)
+            if result["score"] > 0.05:  # Only keep non-trivial matches
+                all_matches.append(result)
 
-    # Jaccard similarity
-    overlap_ratio = len(shared) / len(total) if total else 0.0
+    all_matches.sort(key=lambda x: x["score"], reverse=True)
 
-    # Weight niche platforms higher — large mainstream platforms are less meaningful
-    mainstream = {"instagram", "twitter", "facebook", "tiktok", "youtube",
-                  "snapchat", "linkedin", "reddit", "discord", "pinterest",
-                  "telegram", "twitch"}
-    niche_shared = shared - mainstream
-    niche_weight = min(len(niche_shared) * 0.1, 0.3)  # bonus up to 0.3
+    # Deduplicate: collapse matches that have identical evidence.
+    # A cross-link from jdoe_dev's GitHub to johndoe123 will fire for EVERY
+    # johndoe123 profile — we only keep the strongest one.
+    # Also keep at most one match per unique (source_platform, target_platform) pair.
+    seen_evidence = set()
+    seen_source = set()
+    deduped = []
+    for m in all_matches:
+        # Evidence fingerprint — if we've already seen this exact evidence set, skip
+        evidence_key = frozenset(m.get("evidence", []))
+        signal_keys = frozenset(m.get("signals", {}).keys())
+        dedup_key = (evidence_key, signal_keys)
 
-    score = min(overlap_ratio + niche_weight, 1.0)
+        if dedup_key in seen_evidence:
+            continue
 
-    evidence = []
-    if shared:
-        evidence.append(f"Both found on {len(shared)} shared platforms")
-    if niche_shared:
-        evidence.append(f"Shared niche platforms: {', '.join(sorted(niche_shared))}")
+        # Also limit: max one match per source profile (e.g., jdoe_dev@GitHub)
+        # to prevent the same profile flooding results
+        source_b = m.get("profile_b", "")
+        if evidence_key and source_b in seen_source:
+            continue
+
+        deduped.append(m)
+        seen_evidence.add(dedup_key)
+        if evidence_key:
+            seen_source.add(source_b)
+
+    return deduped
+
+
+def aggregate_match_score(matches: List[Dict]) -> Dict[str, Any]:
+    """
+    Aggregate individual profile-pair matches into an overall
+    identity correlation score between two usernames.
+
+    Picks the top N DIVERSE matches (different platform pairs, different evidence)
+    to provide a rich, non-repetitive evidence summary.
+    """
+    if not matches:
+        return {
+            "composite_score": 0.0,
+            "top_matches": [],
+            "evidence": [],
+            "match_summary": "No meaningful profile-level matches found.",
+        }
+
+    # Take top 8 for scoring, but show top 5 in UI
+    top_matches = matches[:8]
+    strong_matches = [m for m in top_matches if m["score"] >= 0.3]
+    all_scored = strong_matches if strong_matches else top_matches
+
+    if strong_matches:
+        # Weight: strongest match 50%, rest averaged 50%
+        scores = [m["score"] for m in strong_matches]
+        if len(scores) == 1:
+            composite = scores[0]
+        else:
+            composite = scores[0] * 0.5 + (sum(scores[1:]) / len(scores[1:])) * 0.5
+    else:
+        scores = [m["score"] for m in top_matches]
+        composite = sum(scores) / len(scores) * 0.4
+
+    # Collect UNIQUE evidence from all matches (not just top 5)
+    all_evidence = []
+    seen = set()
+    for m in matches:
+        for e in m.get("evidence", []):
+            if e not in seen:
+                seen.add(e)
+                all_evidence.append(e)
 
     return {
-        "score": round(score, 3),
-        "shared_platforms": sorted(shared),
-        "niche_shared": sorted(niche_shared),
-        "overlap_ratio": round(overlap_ratio, 3),
-        "evidence": evidence,
+        "composite_score": round(min(composite, 1.0), 3),
+        "top_matches": matches[:5],  # Top 5 diverse matches for UI
+        "evidence": all_evidence[:12],
+        "match_summary": f"{len(strong_matches)} strong profile-level match(es) found across {len(matches)} comparisons.",
+        "num_strong": len(strong_matches),
+        "num_total": len(matches),
     }
 
 
-def compute_behavioral_fingerprint(
-    profiles_1: List[Dict], profiles_2: List[Dict]
+# ─── Platform Overlap Analysis ───────────────────────────────────────────────
+
+def compute_platform_overlap_penalty(
+    profiles_a: List[Dict], profiles_b: List[Dict]
 ) -> Dict[str, Any]:
     """
-    Signal 3: Behavioral Fingerprint via Platform Category Vectors
-    Creates a vector of platform categories for each username and computes
-    cosine similarity. If two usernames have a similar "interest profile"
-    (e.g., both heavy on developer + gaming platforms), that's a correlation signal.
+    Platform overlap is a NEGATIVE signal.
+    If both usernames have accounts on the same platform, it suggests
+    they are different people (same person wouldn't need two accounts).
+
+    Exception: Some platforms allow multiple accounts (Reddit, Discord).
     """
-    def build_category_vector(profiles: List[Dict]) -> Dict[str, float]:
-        vec = {}
-        for p in profiles:
-            cat = classify_platform(p["platform"])
-            vec[cat] = vec.get(cat, 0) + 1.0
-        # Normalize
-        total = sum(vec.values())
-        if total > 0:
-            vec = {k: v / total for k, v in vec.items()}
-        return vec
-
-    vec_1 = build_category_vector(profiles_1)
-    vec_2 = build_category_vector(profiles_2)
-
-    sim = cosine_similarity(vec_1, vec_2)
-
-    # Find dominant shared categories
-    shared_categories = []
-    for cat in ALL_CATEGORIES:
-        if vec_1.get(cat, 0) > 0.1 and vec_2.get(cat, 0) > 0.1:
-            shared_categories.append(cat)
-
-    evidence = []
-    if sim > 0.5:
-        evidence.append(f"Similar online behavioral fingerprint (cosine similarity: {sim:.2f})")
-    if shared_categories:
-        evidence.append(f"Both active in: {', '.join(shared_categories)}")
-
-    return {
-        "score": round(sim, 3),
-        "vector_1": {k: round(v, 3) for k, v in vec_1.items()},
-        "vector_2": {k: round(v, 3) for k, v in vec_2.items()},
-        "shared_categories": shared_categories,
-        "evidence": evidence,
+    multi_account_platforms = {
+        "reddit", "discord", "telegram", "email", "mastodon",
+        "fediverse", "matrix", "keybase", "protonmail",
     }
 
+    platforms_a = set()
+    platforms_b = set()
+    for p in profiles_a:
+        platforms_a.add(normalize(p.get("platform", "")))
+    for p in profiles_b:
+        platforms_b.add(normalize(p.get("platform", "")))
 
-def compute_metadata_crossref(
-    profiles_1: List[Dict], profiles_2: List[Dict]
-) -> Dict[str, Any]:
-    """
-    Signal 4: Metadata Cross-Reference
-    When Maigret provides rich metadata (tags, bio, etc.), compare across users.
-    """
-    def extract_tags(profiles: List[Dict]) -> set:
-        tags = set()
-        for p in profiles:
-            meta = p.get("metadata", {})
-            if isinstance(meta, dict):
-                for key in ["tags", "categories", "interests"]:
-                    val = meta.get(key)
-                    if isinstance(val, list):
-                        tags.update(str(t).lower() for t in val)
-                    elif isinstance(val, str):
-                        tags.add(val.lower())
-                # Also extract from status
-                status = meta.get("status", {})
-                if isinstance(status, dict):
-                    tags_list = status.get("tags", [])
-                    if isinstance(tags_list, list):
-                        tags.update(str(t).lower() for t in tags_list)
-        return tags
-
-    tags_1 = extract_tags(profiles_1)
-    tags_2 = extract_tags(profiles_2)
-
-    shared_tags = tags_1 & tags_2
-    all_tags = tags_1 | tags_2
-
-    score = len(shared_tags) / len(all_tags) if all_tags else 0.0
+    shared = platforms_a & platforms_b
+    meaningful_overlap = shared - multi_account_platforms
 
     evidence = []
-    if shared_tags:
-        evidence.append(f"Shared metadata tags: {', '.join(sorted(shared_tags))}")
+    penalty = 0.0
+
+    if meaningful_overlap:
+        # Each overlapping platform is mild evidence against same-person
+        penalty = min(len(meaningful_overlap) * 0.03, 0.15)
+        if len(meaningful_overlap) >= 3:
+            evidence.append(
+                f"Both usernames have accounts on {len(meaningful_overlap)} "
+                f"shared platforms ({', '.join(sorted(list(meaningful_overlap)[:5]))})"
+                f" — suggests potentially different people"
+            )
 
     return {
-        "score": round(min(score, 1.0), 3),
-        "shared_tags": sorted(shared_tags),
+        "penalty": round(penalty, 3),
+        "overlapping_platforms": sorted(meaningful_overlap),
         "evidence": evidence,
     }
 
@@ -378,64 +485,67 @@ def correlate_identities(
     profiles_by_username: Dict[str, List[Dict[str, Any]]]
 ) -> Dict[str, Any]:
     """
-    Main entry point: takes a dict of {username: [profiles]} and returns
-    pairwise correlation analysis and identity clusters.
+    Main entry point: compares profiles across usernames at the PROFILE level.
+    Returns pairwise analysis and identity clusters.
     """
     usernames = list(profiles_by_username.keys())
 
     if len(usernames) < 2:
         return {
             "pairs": [],
-            "clusters": [{"members": usernames, "confidence": 1.0, "evidence": ["Single username — no cross-correlation possible."]}],
-            "summary": "Only one username provided. Cross-identity correlation requires multiple usernames.",
+            "clusters": [{
+                "members": usernames,
+                "confidence": 1.0,
+                "evidence": ["Single username — no cross-correlation possible."],
+            }],
+            "summary": "Only one username provided.",
         }
 
-    # ─── Pairwise Analysis ───────────────────────────────────────────────
+    # ─── Pairwise Profile-Level Analysis ─────────────────────────────────
     pairs = []
     for u1, u2 in combinations(usernames, 2):
         p1 = profiles_by_username[u1]
         p2 = profiles_by_username[u2]
 
-        username_sim = compute_username_similarity(u1, u2)
-        platform_overlap = compute_platform_overlap(p1, p2)
-        behavioral = compute_behavioral_fingerprint(p1, p2)
-        metadata = compute_metadata_crossref(p1, p2)
+        # Find all profile-level matches
+        profile_matches = find_profile_matches(p1, p2)
 
-        # Weighted composite score
-        composite = (
-            0.25 * username_sim["score"] +
-            0.25 * platform_overlap["score"] +
-            0.30 * behavioral["score"] +
-            0.20 * metadata["score"]
-        )
+        # Aggregate into an overall score
+        aggregated = aggregate_match_score(profile_matches)
 
-        # Collect all evidence
-        all_evidence = (
-            username_sim["evidence"] +
-            platform_overlap["evidence"] +
-            behavioral["evidence"] +
-            metadata["evidence"]
-        )
+        # Apply platform overlap penalty
+        overlap = compute_platform_overlap_penalty(p1, p2)
+        adjusted_score = max(0.0, aggregated["composite_score"] - overlap["penalty"])
+
+        # Combine evidence
+        all_evidence = aggregated["evidence"] + overlap["evidence"]
+
+        # Build detailed signals for the evidence panel
+        signal_breakdown = {
+            "profile_matches": {
+                "score": aggregated["composite_score"],
+                "num_strong": aggregated.get("num_strong", 0),
+                "num_total": aggregated.get("num_total", 0),
+                "top_matches": aggregated["top_matches"],
+            },
+            "platform_overlap": {
+                "score": -overlap["penalty"],
+                "overlapping": overlap["overlapping_platforms"],
+            },
+        }
 
         pairs.append({
             "username_a": u1,
             "username_b": u2,
-            "composite_score": round(composite, 3),
-            "signals": {
-                "username_similarity": username_sim,
-                "platform_overlap": platform_overlap,
-                "behavioral_fingerprint": behavioral,
-                "metadata_crossref": metadata,
-            },
+            "composite_score": round(adjusted_score, 3),
+            "signals": signal_breakdown,
             "evidence": all_evidence,
         })
 
-    # Sort pairs by composite score descending
     pairs.sort(key=lambda x: x["composite_score"], reverse=True)
 
     # ─── Clustering via Union-Find ───────────────────────────────────────
-    # Link usernames whose composite score exceeds a threshold
-    CLUSTER_THRESHOLD = 0.35
+    CLUSTER_THRESHOLD = 0.25  # Lower since profile-level matches are strict
 
     parent = {u: u for u in usernames}
 
@@ -462,7 +572,6 @@ def correlate_identities(
 
     clusters = []
     for members in cluster_map.values():
-        # Cluster confidence = average of pairwise scores within cluster
         member_pairs = [
             p for p in pairs
             if p["username_a"] in members and p["username_b"] in members
@@ -472,7 +581,6 @@ def correlate_identities(
             cluster_evidence = []
             for p in member_pairs:
                 cluster_evidence.extend(p["evidence"])
-            # Deduplicate evidence
             cluster_evidence = list(dict.fromkeys(cluster_evidence))
         else:
             avg_score = 0.0
@@ -481,14 +589,14 @@ def correlate_identities(
         clusters.append({
             "members": sorted(members),
             "confidence": round(avg_score, 3),
-            "evidence": cluster_evidence[:10],  # Top 10 evidence items
+            "evidence": cluster_evidence[:10],
         })
 
-    # Sort clusters by size desc, then confidence desc
     clusters.sort(key=lambda c: (len(c["members"]), c["confidence"]), reverse=True)
 
+    total_profiles = sum(len(v) for v in profiles_by_username.values())
     return {
         "pairs": pairs,
         "clusters": clusters,
-        "summary": f"Analyzed {len(usernames)} usernames across {sum(len(v) for v in profiles_by_username.values())} profiles. Found {len(clusters)} identity cluster(s).",
+        "summary": f"Analyzed {len(usernames)} usernames across {total_profiles} profiles at the profile level. Found {len(clusters)} identity cluster(s).",
     }

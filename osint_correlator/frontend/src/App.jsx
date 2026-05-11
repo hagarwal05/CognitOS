@@ -17,7 +17,15 @@ function App() {
   // Input state
   const [usernamesInput, setUsernamesInput] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [provider, setProvider] = useState('gemini');
   const [maxSites, setMaxSites] = useState('');
+
+  const PROVIDERS = {
+    gemini: { label: 'Google Gemini', placeholder: 'AIzaSy...', hint: 'Free tier available — uses gemini-2.0-flash-lite' },
+    openrouter: { label: 'OpenRouter', placeholder: 'sk-or-...', hint: 'Free models available (Llama, Mistral)' },
+    groq: { label: 'Groq', placeholder: 'gsk_...', hint: 'Fast inference — free tier with generous limits' },
+    openai: { label: 'OpenAI', placeholder: 'sk-...', hint: 'Uses gpt-4o-mini' },
+  };
 
   // UI state
   const [loading, setLoading] = useState(false);
@@ -49,6 +57,7 @@ function App() {
       const response = await axios.post(`${API_URL}/analyze`, {
         usernames,
         api_key: apiKey,
+        provider,
         max_sites: maxSites ? parseInt(maxSites) : null,
       });
 
@@ -136,10 +145,25 @@ function App() {
             </div>
 
             <div className="form-group">
-              <label>Gemini API Key <span className="optional">(optional)</span></label>
+              <label>LLM Provider <span className="optional">(for AI analysis)</span></label>
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                disabled={loading}
+                className="provider-select"
+              >
+                {Object.entries(PROVIDERS).map(([key, cfg]) => (
+                  <option key={key} value={key}>{cfg.label}</option>
+                ))}
+              </select>
+              <span className="form-hint">{PROVIDERS[provider]?.hint}</span>
+            </div>
+
+            <div className="form-group">
+              <label>{PROVIDERS[provider]?.label} API Key <span className="optional">(optional)</span></label>
               <input
                 type="password"
-                placeholder="AIzaSy..."
+                placeholder={PROVIDERS[provider]?.placeholder}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 disabled={loading}
@@ -265,7 +289,7 @@ function App() {
                     <BrainCircuit size={22} />
                     <h3>Intelligence Summary</h3>
                     {llmAnalysis.llm_available && (
-                      <span className="llm-badge"><Sparkles size={12} /> AI-Enhanced</span>
+                      <span className="llm-badge"><Sparkles size={12} /> {llmAnalysis.provider || 'AI-Enhanced'}</span>
                     )}
                   </div>
                   <div className="narrative-text">

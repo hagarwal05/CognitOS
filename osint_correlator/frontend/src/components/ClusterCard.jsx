@@ -75,12 +75,24 @@ const ClusterCard = ({ cluster, index, profilesByUsername, onSelect }) => {
         })}
       </div>
 
-      {sharedPlatforms.length > 0 && (
+      {/* Profile-Level Matches (from LLM) */}
+      {cluster.matching_profiles?.length > 0 && (
+        <div className="matching-profiles">
+          <span className="shared-label"><LinkIcon size={14} /> Profile Matches:</span>
+          <div className="match-list">
+            {cluster.matching_profiles.map((mp, i) => (
+              <div key={i} className="match-item">→ {mp}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {sharedPlatforms.length > 0 && members.length >= 2 && (
         <div className="shared-platforms">
-          <span className="shared-label"><LinkIcon size={14} /> Shared Platforms:</span>
+          <span className="shared-label warning-label"><AlertTriangle size={14} /> Shared Platforms (negative signal):</span>
           <div className="platform-tags">
             {sharedPlatforms.map(p => (
-              <span key={p} className="platform-tag">{p}</span>
+              <span key={p} className="platform-tag warning">{p}</span>
             ))}
           </div>
         </div>
