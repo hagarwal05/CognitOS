@@ -300,6 +300,67 @@ function App() {
                 </div>
               )}
 
+              {/* Subject Dossiers */}
+              {llmAnalysis.subject_dossiers && Object.keys(llmAnalysis.subject_dossiers).length > 0 && (
+                <div className="dossiers-section">
+                  <h3 className="dossiers-title"><FileText size={18} /> Subject Dossiers</h3>
+                  <div className="dossiers-grid">
+                    {Object.entries(llmAnalysis.subject_dossiers).map(([username, dossier]) => (
+                      <div key={username} className="dossier-card glass-panel">
+                        <div className="dossier-header">
+                          <span className="dossier-username">{username}</span>
+                          <span className="dossier-platform-count">{dossier.platforms_count || '?'} platforms</span>
+                        </div>
+                        {dossier.known_names?.length > 0 && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Known Names</span>
+                            <span className="dossier-value">{dossier.known_names.join(', ')}</span>
+                          </div>
+                        )}
+                        {dossier.location && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Location</span>
+                            <span className="dossier-value">{dossier.location}</span>
+                          </div>
+                        )}
+                        {dossier.bio_summary && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Bio Summary</span>
+                            <span className="dossier-value">{dossier.bio_summary}</span>
+                          </div>
+                        )}
+                        {dossier.account_age && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Account Age</span>
+                            <span className="dossier-value">{dossier.account_age}</span>
+                          </div>
+                        )}
+                        {dossier.interests?.length > 0 && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Interests</span>
+                            <div className="dossier-tags">
+                              {dossier.interests.map(i => <span key={i} className="dossier-tag">{i}</span>)}
+                            </div>
+                          </div>
+                        )}
+                        {dossier.professional_indicators && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Professional Indicators</span>
+                            <span className="dossier-value">{dossier.professional_indicators}</span>
+                          </div>
+                        )}
+                        {dossier.notable_metadata && (
+                          <div className="dossier-field">
+                            <span className="dossier-label">Notable Metadata</span>
+                            <span className="dossier-value notable">{dossier.notable_metadata}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Tab Navigation */}
               <div className="tab-nav">
                 <button
@@ -439,7 +500,14 @@ function App() {
 
       {/* Evidence Panel Overlay */}
       {selectedPair && (
-        <EvidencePanel pair={selectedPair} onClose={() => setSelectedPair(null)} />
+        <EvidencePanel
+          pair={selectedPair}
+          llmPair={results?.llm_analysis?.enhanced_pairs?.find(ep =>
+            (ep.username_a === selectedPair?.username_a && ep.username_b === selectedPair?.username_b) ||
+            (ep.username_a === selectedPair?.username_b && ep.username_b === selectedPair?.username_a)
+          )}
+          onClose={() => setSelectedPair(null)}
+        />
       )}
     </div>
   );

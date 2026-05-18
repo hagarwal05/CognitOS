@@ -213,21 +213,22 @@ def correlate_profiles_llm(
                 "evidence": pair["evidence"][:8],
             })
 
-        prompt = f"""You are an elite OSINT analyst. You have been given profiles discovered across hundreds of platforms for multiple usernames.
+        prompt = f"""You are an elite OSINT analyst producing a professional intelligence report. You have been given profiles discovered across hundreds of platforms for multiple usernames, along with pre-computed algorithmic correlation scores.
 
-YOUR TASK: Analyze the individual profiles and their metadata to determine which specific profiles (potentially from DIFFERENT usernames) belong to the SAME real person.
+YOUR TASK: Produce a comprehensive forensic identity correlation report.
 
-DO NOT just compare usernames lexically. Instead, look at each profile's:
-- Fullname (is "John Doe" on GitHub the same as "J. Doe" on Dev.to?)
-- Profile photo/avatar URLs (same image = strong link)
-- Bio/description text (shared keywords, similar language)
-- Location (same city/country)
-- Account creation dates (created around same time)
-- Linked usernames (one profile explicitly links to another username)
-- Gravatar email hashes (same hash = same email = same person)
-- Follower patterns, UID similarity, tags
+## ANALYSIS REQUIREMENTS:
+1. For EACH username, produce a "Subject Dossier" extracting all discoverable biodata: full legal name, known aliases, geographic location, professional background, interests/hobbies, approximate age range (from account creation dates), and any other identifiable information.
 
-IMPORTANT: Two usernames on the SAME platform is WEAK evidence they're the same person — people rarely have duplicate accounts on one platform.
+2. For each username PAIR, analyze individual profiles and their metadata to determine which SPECIFIC profiles (from different usernames) belong to the SAME real person. Cite the exact platform names and metadata fields.
+
+3. Assess each correlation signal independently:
+   - STRONG signals: shared email hashes, cross-linked accounts, identical avatars, exact name matches
+   - MODERATE signals: similar bios, same location, partial name matches
+   - WEAK signals: same creation timeframe, shared interest tags
+   - NEGATIVE signals: two accounts on the SAME platform = evidence of DIFFERENT people
+
+4. Provide your own independent confidence assessment for each pair.
 
 ## All Discovered Profiles (with metadata)
 {json.dumps(all_profiles, indent=2)}
@@ -238,24 +239,45 @@ IMPORTANT: Two usernames on the SAME platform is WEAK evidence they're the same 
 Produce a JSON response with these exact keys:
 
 {{
-  "narrative": "A 2-3 paragraph intelligence summary. Be SPECIFIC: cite which exact profiles on which platforms matched and WHY (e.g., 'The GitHub profile for agarwal05 lists fullname John Agarwal which matches the hagarwal05 WordPress profile listing the same name and gravatar hash'). Explain which profiles are linked and which are isolated.",
-  
+  "narrative": "A 3-4 paragraph OSINT intelligence summary. Use professional intelligence language. Begin with an executive overview, then detail each subject's digital footprint. For correlated identities, cite SPECIFIC profiles and metadata fields that link them (e.g., 'Subject A's WordPress profile (wordpress.org/username1) registers Gravatar hash abc123 matching Subject B's WordPress profile'). For uncorrelated identities, explain what signals are ABSENT. Conclude with an overall confidence assessment.",
+
+  "subject_dossiers": {{
+    "username1": {{
+      "known_names": ["fullname1", "fullname2"],
+      "location": "City, Country or Unknown",
+      "bio_summary": "Synthesized description from all bios",
+      "platforms_count": 15,
+      "account_age": "Active since ~2019",
+      "interests": ["coding", "gaming"],
+      "professional_indicators": "Software engineer based on GitHub/LinkedIn presence",
+      "notable_metadata": "Any unique identifiers found (UIDs, verified status, etc.)"
+    }}
+  }},
+
   "clusters": [
     {{
       "members": ["username1", "username2"],
       "confidence": 0.85,
       "label": "Descriptive cluster label",
-      "reasoning": "Specific evidence: cite platforms, metadata fields that matched.",
-      "matching_profiles": ["username1@GitHub ↔ username2@Dev.to (same fullname)", "username1@WordPress ↔ username2@WordPress (same gravatar hash)"]
+      "reasoning": "Detailed forensic reasoning citing specific platforms and metadata matches.",
+      "matching_profiles": ["username1@GitHub ↔ username2@Dev.to (same fullname 'John Doe')", "username1@WordPress ↔ username2@WordPress (same gravatar hash abc123)"],
+      "signal_assessment": {{
+        "strong_signals": ["Shared Gravatar email hash on WordPress", "Cross-linked username on GitHub"],
+        "moderate_signals": ["Similar fullname variations across 3 platforms"],
+        "weak_signals": ["Account creation dates within 1 year"],
+        "negative_signals": ["Both have accounts on 10 shared platforms"]
+      }}
     }}
   ],
-  
+
   "enhanced_pairs": [
     {{
       "username_a": "user1",
       "username_b": "user2",
       "llm_confidence": 0.82,
-      "key_insight": "Specific evidence for this pair — cite exact profiles and metadata matches."
+      "assessment": "LIKELY SAME PERSON / POSSIBLY SAME PERSON / LIKELY DIFFERENT PEOPLE",
+      "key_evidence": ["Specific evidence item 1", "Specific evidence item 2"],
+      "key_insight": "Professional forensic summary of this specific pair."
     }}
   ]
 }}
@@ -263,6 +285,8 @@ Produce a JSON response with these exact keys:
 Rules:
 - confidence values are floats 0.0 to 1.0
 - Be forensically precise — cite specific platform names and metadata fields
+- Extract and report ALL discoverable biodata for each subject
+- For subject_dossiers, synthesize information from ALL profiles for that username
 - If two usernames share NO metadata similarities, say so clearly
 - Return ONLY valid JSON, no markdown or code fences"""
 
@@ -289,6 +313,7 @@ Rules:
             "llm_available": True,
             "provider": f"{provider_config['name']} ({model})",
             "narrative": result.get("narrative", "LLM analysis completed."),
+            "subject_dossiers": result.get("subject_dossiers", {}),
             "clusters": result.get("clusters", algorithmic_analysis.get("clusters", [])),
             "enhanced_pairs": result.get("enhanced_pairs", []),
         }

@@ -87,6 +87,44 @@ const ClusterCard = ({ cluster, index, profilesByUsername, onSelect }) => {
         </div>
       )}
 
+      {/* Signal Assessment from LLM */}
+      {cluster.signal_assessment && (
+        <div className="signal-assessment">
+          {cluster.signal_assessment.strong_signals?.length > 0 && (
+            <div className="signal-group">
+              <span className="signal-group-label signal-strong"><CheckCircle size={12} /> Strong Signals</span>
+              {cluster.signal_assessment.strong_signals.map((s, i) => (
+                <div key={i} className="signal-item signal-item-strong">✓ {s}</div>
+              ))}
+            </div>
+          )}
+          {cluster.signal_assessment.moderate_signals?.length > 0 && (
+            <div className="signal-group">
+              <span className="signal-group-label signal-moderate">◐ Moderate Signals</span>
+              {cluster.signal_assessment.moderate_signals.map((s, i) => (
+                <div key={i} className="signal-item signal-item-moderate">○ {s}</div>
+              ))}
+            </div>
+          )}
+          {cluster.signal_assessment.weak_signals?.length > 0 && (
+            <div className="signal-group">
+              <span className="signal-group-label signal-weak">△ Weak Signals</span>
+              {cluster.signal_assessment.weak_signals.map((s, i) => (
+                <div key={i} className="signal-item signal-item-weak">△ {s}</div>
+              ))}
+            </div>
+          )}
+          {cluster.signal_assessment.negative_signals?.length > 0 && (
+            <div className="signal-group">
+              <span className="signal-group-label signal-negative"><AlertTriangle size={12} /> Negative Signals</span>
+              {cluster.signal_assessment.negative_signals.map((s, i) => (
+                <div key={i} className="signal-item signal-item-negative">⚠ {s}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {sharedPlatforms.length > 0 && members.length >= 2 && (
         <div className="shared-platforms">
           <span className="shared-label warning-label"><AlertTriangle size={14} /> Shared Platforms (negative signal):</span>

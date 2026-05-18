@@ -217,18 +217,55 @@ async def demo_results():
     llm_analysis = {
         "llm_available": True,
         "narrative": (
-            "Profile-level forensic analysis reveals a strong identity link between 'johndoe123' and 'jdoe_dev'. "
-            "The most compelling evidence is a shared Gravatar email hash (abc123def456) found on both WordPress profiles, "
-            "indicating both accounts are registered to the same email address. Additionally, the jdoe_dev GitHub profile "
-            "explicitly cross-links to 'johndoe123' via its linked usernames metadata — a direct declaration of shared ownership. "
-            "Fullname analysis further supports the link: both identities consistently use variations of 'John Doe' across "
-            "GitHub, Twitter, and Dev.to, with exact matches for 'John D.' on Dev.to and Twitter.\n\n"
-            "In contrast, 'xgamer_wolf99' shares no meaningful metadata with either identity. No fullname matches, no shared "
-            "avatar images, no cross-linked usernames, and no email hash overlaps were found. The only weak signals are shared "
-            "video platform tags (YouTube, Twitch) and rough account creation date proximity — both are insufficient for "
-            "identity correlation. The platform overlap between johndoe123 and xgamer_wolf99 on Chess.com, Twitch, and YouTube "
-            "actually acts as a negative signal, suggesting these are distinct individuals who happen to use common mainstream services."
+            "EXECUTIVE SUMMARY: Cross-identity forensic analysis of three subject usernames reveals a high-confidence identity link "
+            "between 'johndoe123' and 'jdoe_dev', assessed as LIKELY SAME PERSON (87% confidence). Subject 'xgamer_wolf99' is assessed "
+            "as a DISTINCT INDIVIDUAL with no meaningful metadata overlap.\n\n"
+            "SUBJECT ANALYSIS — johndoe123 & jdoe_dev: The strongest corroborating evidence is a shared Gravatar email MD5 hash "
+            "(abc123def456...) discovered on both subjects' WordPress profiles, confirming both accounts are registered to the identical "
+            "email address. This constitutes a definitive identity link. Secondary corroboration is provided by the jdoe_dev GitHub profile, "
+            "which explicitly cross-references 'johndoe123' via the platform's linked-usernames metadata — a direct, voluntary declaration "
+            "of account ownership. Tertiary evidence includes consistent fullname usage: Subject A registers as 'John Doe' on GitHub and "
+            "'John D.' on Dev.to, while Subject B uses 'John Doe' on GitHub and 'John D.' on Twitter — demonstrating identical naming "
+            "conventions across independent platforms. Geographic analysis is inconclusive as location metadata was sparse.\n\n"
+            "SUBJECT ANALYSIS — xgamer_wolf99: This subject exhibits a fundamentally distinct digital footprint centered on gaming and "
+            "streaming platforms (Steam, Xbox, Kick, Twitch, Rumble). No fullname data, avatar URLs, email hashes, or cross-linked "
+            "usernames overlap with either other subject. The only detectable signals — shared video platform tags and approximate "
+            "creation date proximity — fall below the threshold for meaningful correlation. Critically, the platform overlap between "
+            "johndoe123 and xgamer_wolf99 on Chess.com, Twitch, and YouTube constitutes a NEGATIVE signal: the existence of separate "
+            "accounts on shared platforms is evidence of distinct individuals."
         ),
+        "subject_dossiers": {
+            "johndoe123": {
+                "known_names": ["John Doe", "John D."],
+                "location": "San Francisco, CA (from GitHub)",
+                "bio_summary": "Full-stack developer and open-source contributor. Active across developer platforms with professional focus on web technologies.",
+                "platforms_count": 15,
+                "account_age": "Active since ~2019 (earliest: GitHub 2019, WordPress 2019)",
+                "interests": ["coding", "web development", "open source", "tech"],
+                "professional_indicators": "GitHub repos (12 public), Stack Overflow presence, Docker Hub, HackerRank, Kaggle — consistent professional developer profile.",
+                "notable_metadata": "Gravatar email hash abc123def456 on WordPress, LinkedIn profile linked, Medium blog active."
+            },
+            "jdoe_dev": {
+                "known_names": ["John Doe", "John D.", "J. Doe"],
+                "location": "Unknown (not disclosed on any platform)",
+                "bio_summary": "Developer-branded identity with '_dev' suffix suggesting intentional professional separation. Cross-links to johndoe123 on GitHub.",
+                "platforms_count": 13,
+                "account_age": "Active since ~2020 (earliest: GitHub 2020, Twitter 2020)",
+                "interests": ["coding", "machine learning", "data science"],
+                "professional_indicators": "GitHub (with cross-links), Kaggle presence, Dev.to blog, Docker Hub — mirrors johndoe123's developer footprint.",
+                "notable_metadata": "Same Gravatar hash as johndoe123 on WordPress. GitHub explicitly links to johndoe123. Twitter displays 'John D.' as fullname."
+            },
+            "xgamer_wolf99": {
+                "known_names": [],
+                "location": "Unknown",
+                "bio_summary": "Gaming-focused identity with presence on streaming and gaming platforms. No professional or developer indicators.",
+                "platforms_count": 10,
+                "account_age": "Active since ~2021 (earliest: Twitch 2021)",
+                "interests": ["gaming", "streaming", "video"],
+                "professional_indicators": "None detected. Profile is exclusively recreational/gaming.",
+                "notable_metadata": "No fullname, bio, or location metadata extracted from any platform. Minimal digital footprint."
+            }
+        },
         "clusters": [
             {
                 "members": ["johndoe123", "jdoe_dev"],
@@ -236,16 +273,45 @@ async def demo_results():
                 "label": "Linked Developer Identity",
                 "reasoning": "Same Gravatar email hash on WordPress, explicit cross-link on GitHub, and matching fullnames ('John Doe' / 'John D.') across multiple platforms.",
                 "matching_profiles": [
-                    "johndoe123@WordPressOrg ↔ jdoe_dev@WordPressOrg (same Gravatar email hash)",
+                    "johndoe123@WordPressOrg ↔ jdoe_dev@WordPressOrg (same Gravatar email hash abc123def456)",
                     "johndoe123@LinkedIn ↔ jdoe_dev@GitHub (cross-linked username)",
                     "johndoe123@Dev.to ↔ jdoe_dev@Twitter (exact fullname 'John D.')",
-                ]
+                    "johndoe123@GitHub ↔ jdoe_dev@Dev.to (fuzzy fullname 'John Doe' ↔ 'J. Doe')",
+                ],
+                "signal_assessment": {
+                    "strong_signals": [
+                        "Shared Gravatar email hash (abc123def456) on WordPress — confirms same email registration",
+                        "Cross-linked username: jdoe_dev@GitHub explicitly references johndoe123",
+                    ],
+                    "moderate_signals": [
+                        "Exact fullname 'John D.' on Dev.to and Twitter",
+                        "Consistent 'John Doe' naming across GitHub profiles",
+                        "Shared coding/development interest tags on 5+ platforms",
+                    ],
+                    "weak_signals": [
+                        "Account creation dates within ~1 year (2019 vs 2020)",
+                        "Shared tags: coding, web development",
+                    ],
+                    "negative_signals": [
+                        "Both have accounts on 10 shared platforms (GitHub, LinkedIn, Twitter, Medium, etc.) — typical for duplicate professional identities but still a mild negative",
+                    ]
+                }
             },
             {
                 "members": ["xgamer_wolf99"],
                 "confidence": 0.12,
                 "label": "Isolated Gaming Identity",
-                "reasoning": "No shared metadata (fullnames, avatars, email hashes, or cross-links) with either other identity. Gaming/streaming profile is distinct."
+                "reasoning": "No shared metadata (fullnames, avatars, email hashes, or cross-links) with either other identity. Gaming/streaming profile is distinct.",
+                "signal_assessment": {
+                    "strong_signals": [],
+                    "moderate_signals": [],
+                    "weak_signals": ["Shared video tags with johndoe123 (YouTube, Twitch)"],
+                    "negative_signals": [
+                        "Platform overlap on Chess.com, Twitch, YouTube — mainstream platforms with low correlation weight",
+                        "No fullname data available for comparison",
+                        "No avatar or email hash matches",
+                    ]
+                }
             }
         ],
         "enhanced_pairs": [
@@ -253,19 +319,41 @@ async def demo_results():
                 "username_a": "johndoe123",
                 "username_b": "jdoe_dev",
                 "llm_confidence": 0.87,
-                "key_insight": "Shared Gravatar email hash on WordPress confirms same email. GitHub profile cross-links to johndoe123. Fullname 'John D.' matches exactly on Dev.to and Twitter."
+                "assessment": "LIKELY SAME PERSON",
+                "key_evidence": [
+                    "Shared Gravatar email hash abc123def456 on WordPress profiles",
+                    "jdoe_dev@GitHub explicitly cross-links to johndoe123",
+                    "Exact fullname 'John D.' on Dev.to (johndoe123) and Twitter (jdoe_dev)",
+                    "Consistent 'John Doe' naming across both GitHub accounts",
+                    "Overlapping developer platform footprint (13 shared developer tools)",
+                ],
+                "key_insight": "High-confidence identity link. The Gravatar email hash constitutes definitive evidence of shared email ownership. Cross-link on GitHub is a voluntary admission of account association. Naming patterns are internally consistent with a person maintaining personal (johndoe123) and professional (jdoe_dev) handles."
             },
             {
                 "username_a": "johndoe123",
                 "username_b": "xgamer_wolf99",
                 "llm_confidence": 0.08,
-                "key_insight": "No metadata matches. Platform overlap on Chess.com/Twitch/YouTube is a negative signal. Different naming conventions, no shared identity markers."
+                "assessment": "LIKELY DIFFERENT PEOPLE",
+                "key_evidence": [
+                    "No fullname matches (xgamer_wolf99 has no fullname metadata)",
+                    "No avatar or email hash overlaps",
+                    "No cross-linked usernames",
+                    "Platform overlap on Chess.com/Twitch/YouTube is a negative signal",
+                    "Fundamentally different platform categories (developer vs gaming)",
+                ],
+                "key_insight": "No meaningful identity signals detected. The absence of any metadata overlap across 10+ gaming platforms strongly suggests distinct individuals. Platform overlap on mainstream services (YouTube, Twitch) carries negligible correlation weight."
             },
             {
                 "username_a": "jdoe_dev",
                 "username_b": "xgamer_wolf99",
                 "llm_confidence": 0.05,
-                "key_insight": "Only weak creation date proximity (~2020 vs ~2021). No fullname, avatar, cross-link, or email hash matches. Distinct identities."
+                "assessment": "LIKELY DIFFERENT PEOPLE",
+                "key_evidence": [
+                    "No metadata matches of any kind",
+                    "No shared platforms (zero overlap)",
+                    "Only signal: creation dates within ~1 year (insufficient alone)",
+                ],
+                "key_insight": "Negligible correlation. Zero platform overlap and complete absence of metadata matches. The sole detectable signal (temporal proximity of account creation) is insufficient for identity correlation."
             }
         ],
     }

@@ -125,12 +125,14 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     Compare two individual profiles (from different usernames) and return
     a match score with evidence. This is the core comparison unit.
 
-    Returns a dict with score (0-1), signals breakdown, and evidence list.
+    Returns a dict with score (0-1), signals breakdown, evidence list,
+    and raw_data containing the actual metadata values compared.
     """
     signals = {}
     evidence = []
     boosts = []       # Strong positive signals
     penalties = []     # Negative signals
+    raw_data = {}      # Actual metadata values for frontend display
 
     platform_a = normalize(profile_a.get("platform", ""))
     platform_b = normalize(profile_b.get("platform", ""))
@@ -141,22 +143,23 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     same_platform = (platform_a == platform_b)
 
     # ── Signal 1: Fullname Match ──
-    name_a = normalize(get_meta(profile_a, "fullname"))
-    name_b = normalize(get_meta(profile_b, "fullname"))
+    name_a_raw = get_meta(profile_a, "fullname")
+    name_b_raw = get_meta(profile_b, "fullname")
+    name_a = normalize(name_a_raw)
+    name_b = normalize(name_b_raw)
     if name_a and name_b:
+        raw_data["fullname"] = {"a": name_a_raw, "b": name_b_raw}
         if name_a == name_b:
             signals["fullname"] = 1.0
             boosts.append(0.9)
             evidence.append(f"Exact fullname match: '{name_a}' on {profile_a['platform']} ↔ {profile_b['platform']}")
         else:
-            # Token overlap (handles "John Doe" vs "J. Doe" vs "johndoe")
             tokens_a = tokenize_name(name_a)
             tokens_b = tokenize_name(name_b)
             if tokens_a and tokens_b:
                 shared = tokens_a & tokens_b
                 total = tokens_a | tokens_b
                 token_sim = len(shared) / len(total) if total else 0
-                # Also check edit distance for short names
                 edit_sim = levenshtein_similarity(name_a, name_b)
                 name_score = max(token_sim, edit_sim)
                 if name_score > 0.3:
@@ -166,38 +169,42 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
                         evidence.append(f"Similar fullname: '{name_a}' ↔ '{name_b}' ({name_score:.0%} match)")
 
     # ── Signal 2: Avatar/Image Match ──
-    image_a = normalize(get_meta(profile_a, "image"))
-    image_b = normalize(get_meta(profile_b, "image"))
+    image_a_raw = get_meta(profile_a, "image")
+    image_b_raw = get_meta(profile_b, "image")
+    image_a = normalize(image_a_raw)
+    image_b = normalize(image_b_raw)
     if image_a and image_b:
-        # Direct URL match (excluding default/placeholder avatars)
         default_indicators = ["default", "placeholder", "noimage", "blank", "silhouette",
                               "mystery-man", "mm", "identicon", "retro", "monsterid"]
         a_is_default = any(d in image_a for d in default_indicators)
         b_is_default = any(d in image_b for d in default_indicators)
 
         if not a_is_default and not b_is_default:
+            raw_data["avatar"] = {"a": image_a_raw, "b": image_b_raw}
             if image_a == image_b:
                 signals["avatar"] = 1.0
                 boosts.append(0.95)
                 evidence.append(f"Same profile avatar on {profile_a['platform']} and {profile_b['platform']}")
             else:
-                # Check gravatar hash match
                 hash_a = extract_gravatar_hash(image_a)
                 hash_b = extract_gravatar_hash(image_b)
                 if hash_a and hash_b and hash_a == hash_b:
                     signals["gravatar_hash"] = 1.0
                     boosts.append(1.0)
+                    raw_data["gravatar_hash"] = {"a": hash_a, "b": hash_b}
                     evidence.append(f"Same Gravatar email hash ({hash_a[:8]}...) — STRONG identity link")
 
     # ── Signal 3: Bio/Description Similarity ──
-    bio_a = normalize(get_meta(profile_a, "bio"))
-    bio_b = normalize(get_meta(profile_b, "bio"))
+    bio_a_raw = get_meta(profile_a, "bio")
+    bio_b_raw = get_meta(profile_b, "bio")
+    bio_a = normalize(bio_a_raw)
+    bio_b = normalize(bio_b_raw)
     if bio_a and bio_b and len(bio_a) > 5 and len(bio_b) > 5:
+        raw_data["bio"] = {"a": bio_a_raw, "b": bio_b_raw}
         tokens_a = tokenize_name(bio_a)
         tokens_b = tokenize_name(bio_b)
         if tokens_a and tokens_b:
             shared = tokens_a & tokens_b
-            # Remove very common words
             stopwords = {"the", "and", "is", "in", "at", "to", "for", "of", "on", "with", "my", "am"}
             shared -= stopwords
             total = (tokens_a | tokens_b) - stopwords
@@ -205,20 +212,23 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
                 bio_score = len(shared) / len(total)
                 if bio_score > 0.2:
                     signals["bio_similarity"] = round(bio_score, 3)
+                    raw_data["bio"]["shared_keywords"] = sorted(list(shared)[:8])
                     evidence.append(f"Similar bio keywords: {', '.join(sorted(list(shared)[:5]))}")
                     if bio_score > 0.5:
                         boosts.append(bio_score * 0.6)
 
     # ── Signal 4: Location Match ──
-    loc_a = normalize(get_meta(profile_a, "location"))
-    loc_b = normalize(get_meta(profile_b, "location"))
+    loc_a_raw = get_meta(profile_a, "location")
+    loc_b_raw = get_meta(profile_b, "location")
+    loc_a = normalize(loc_a_raw)
+    loc_b = normalize(loc_b_raw)
     if loc_a and loc_b:
+        raw_data["location"] = {"a": loc_a_raw, "b": loc_b_raw}
         if loc_a == loc_b:
             signals["location"] = 1.0
             boosts.append(0.6)
             evidence.append(f"Same location: '{loc_a}'")
         else:
-            # Fuzzy location (shared significant words)
             loc_tokens_a = set(re.findall(r'[a-z]{3,}', loc_a))
             loc_tokens_b = set(re.findall(r'[a-z]{3,}', loc_b))
             shared = loc_tokens_a & loc_tokens_b
@@ -233,6 +243,7 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     year_a = extract_year(date_a)
     year_b = extract_year(date_b)
     if year_a and year_b:
+        raw_data["created_at"] = {"a": date_a, "b": date_b}
         year_diff = abs(year_a - year_b)
         if year_diff <= 3:
             date_score = 1.0 - (year_diff / 5.0)
@@ -247,10 +258,12 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     if username_b.lower() in other_names_a:
         signals["cross_linked"] = 1.0
         boosts.append(0.95)
+        raw_data["cross_linked"] = {"source": f"{username_a}@{profile_a['platform']}", "links_to": username_b, "all_links_a": sorted(other_names_a)}
         evidence.append(f"'{username_a}' on {profile_a['platform']} links to '{username_b}'")
     elif username_a.lower() in other_names_b:
         signals["cross_linked"] = 1.0
         boosts.append(0.95)
+        raw_data["cross_linked"] = {"source": f"{username_b}@{profile_b['platform']}", "links_to": username_a, "all_links_b": sorted(other_names_b)}
         evidence.append(f"'{username_b}' on {profile_b['platform']} links to '{username_a}'")
 
     # Shared third-party linked usernames
@@ -260,6 +273,7 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
         if shared_links:
             signals["shared_linked_accounts"] = 0.8
             boosts.append(0.7)
+            raw_data["shared_linked_accounts"] = sorted(shared_links)
             evidence.append(f"Both link to same accounts: {', '.join(sorted(shared_links))}")
 
     # ── Signal 7: Email Hash Match ──
@@ -268,6 +282,7 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
     if email_hash_a and email_hash_b and email_hash_a.lower() == email_hash_b.lower():
         signals["email_hash"] = 1.0
         boosts.append(1.0)
+        raw_data["email_hash"] = {"a": email_hash_a, "b": email_hash_b}
         evidence.append(f"Same email hash ({email_hash_a[:8]}...) on {profile_a['platform']} and {profile_b['platform']}")
 
     # ── Signal 8: Shared Tags/Interests ──
@@ -277,41 +292,35 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
         shared_tags = tags_a & tags_b
         if shared_tags:
             signals["shared_tags"] = round(len(shared_tags) / len(tags_a | tags_b), 3)
+            raw_data["tags"] = {"a": sorted(tags_a), "b": sorted(tags_b), "shared": sorted(shared_tags)}
 
     # ── Compute composite score ──
     if not boosts and not signals:
-        # No metadata to compare — inconclusive
         return {
             "score": 0.0,
             "signals": signals,
             "evidence": [],
+            "raw_data": {},
             "profile_a": f"{username_a}@{profile_a.get('platform', '?')}",
             "profile_b": f"{username_b}@{profile_b.get('platform', '?')}",
         }
 
-    # Score = average of boosts, minus penalties
     if boosts:
         raw_score = sum(boosts) / len(boosts)
     else:
-        # Weak signals only (tags, dates) — low confidence
         signal_values = [v for v in signals.values() if v > 0]
         raw_score = (sum(signal_values) / len(signal_values)) * 0.3 if signal_values else 0.0
 
     # ── Apply same-platform penalty CONDITIONALLY ──
-    # If strong identity signals exist (gravatar hash, cross-link, email, avatar),
-    # the same-platform penalty is reduced/eliminated — those signals are
-    # stronger evidence than "people don't have two accounts".
     has_strong_identity = any(k in signals for k in [
         "gravatar_hash", "cross_linked", "email_hash", "avatar",
         "shared_linked_accounts",
     ])
     if same_platform:
         if has_strong_identity:
-            # Strong identity signals override the platform penalty
             penalty = 0.0
             signals["same_platform_note"] = "overridden by strong identity signal"
         elif signals.get("fullname", 0) >= 0.8:
-            # Exact fullname match reduces penalty
             penalty = 0.15
             signals["same_platform_penalty"] = -0.15
         else:
@@ -326,6 +335,7 @@ def compare_two_profiles(profile_a: Dict, profile_b: Dict) -> Dict[str, Any]:
         "score": round(final_score, 3),
         "signals": signals,
         "evidence": evidence,
+        "raw_data": raw_data,
         "profile_a": f"{username_a}@{profile_a.get('platform', '?')}",
         "profile_b": f"{username_b}@{profile_b.get('platform', '?')}",
     }
